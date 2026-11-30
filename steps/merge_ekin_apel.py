@@ -1,7 +1,7 @@
 import pandas as pd
 from openpyxl import load_workbook
 import shutil
-from utils import set_precision_as_displayed
+from utils import set_precision_as_displayed, recalculate_excel_via_com
 
 
 def merge_ekin_apel(file_sumber, file_utama, output_path):
@@ -85,6 +85,7 @@ def merge_ekin_apel(file_sumber, file_utama, output_path):
         set_precision_as_displayed(wb)
         wb.save(output_path)
         wb.close()
+        recalculate_excel_via_com(output_path)
 
         return True, f"Berhasil update {updated_count} data berdasarkan NIP."
 

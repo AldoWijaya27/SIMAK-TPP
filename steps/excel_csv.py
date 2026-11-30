@@ -1,8 +1,35 @@
 import os
+import re
+import tempfile
 import pandas as pd
-from utils import set_precision_as_displayed
+from utils import set_precision_as_displayed, recalculate_excel_via_com
 
-def recalculate_disiplin_sheet(ws):
+
+def _is_empty_or_excel_error(val):
+    if val is None or pd.isna(val):
+        return True
+    s = str(val).strip()
+    if s == "":
+        return True
+    if s.upper() in {"#N/A", "#VALUE!", "#REF!", "#DIV/0!", "#NAME?", "#NUM!", "#NULL!", "NAN", "NONE"}:
+        return True
+    return False
+
+
+def _parse_numeric_string(s):
+    s = re.sub(r"(?i)rp\.?\s*", "", str(s).strip()).replace("%", "").strip()
+    if "." in s and "," in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "." in s:
+        parts = s.split(".")
+        if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and parts[0].lstrip("-").isdigit()):
+            s = s.replace(".", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    return s
+
+
+def recalculate_disiplin_sheet(ws, cached_values=None):
     headers = {}
     for col in range(1, ws.max_column + 1):
         val = ws.cell(1, col).value
@@ -14,22 +41,18 @@ def recalculate_disiplin_sheet(ws):
         if not c:
             return default
         v = ws.cell(row, c).value
+        if (v is None or str(v).startswith("=")) and cached_values is not None:
+            cv = cached_values.get((row, c))
+            if cv is not None and not str(cv).startswith("="):
+                v = cv
         if v is None or str(v).startswith("="):
             return default
         if isinstance(v, (int, float)):
             return float(v)
 
-        s = str(v).strip()
-        import re
-        s = re.sub(r"(?i)rp\.?\s*", "", s)
-        if "." in s and "," in s:
-            s = s.replace(".", "").replace(",", ".")
-        elif "." in s:
-            parts = s.split(".")
-            if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit()):
-                s = s.replace(".", "")
-        elif "," in s:
-            s = s.replace(",", ".")
+        s = _parse_numeric_string(v)
+        if not s:
+            return default
 
         try:
             return float(s)
@@ -47,7 +70,9 @@ def recalculate_disiplin_sheet(ws):
 
     for r in range(2, ws.max_row + 1):
         nama = get_val(r, "NAMA", "")
-        if not nama or str(nama).strip() == "":
+        nama_bersih = get_val(r, "NAMA BERSIH", "")
+        nip = get_val(r, "NIP", "")
+        if not any(str(x).strip() for x in (nama, nama_bersih, nip) if x is not None):
             continue
 
         tmk = get_val(r, "TMK", 0)
@@ -172,39 +197,37 @@ def recalculate_disiplin_sheet(ws):
 
 
 def format_rupiah(val):
-    if val is None or pd.isna(val) or str(val).strip() == "":
+    if _is_empty_or_excel_error(val):
         return "0"
     try:
-        s = str(val).strip()
-        import re
-        s = re.sub(r"(?i)rp\.?\s*", "", s)
-        if "." in s and "," in s:
-            s = s.replace(".", "").replace(",", ".")
-        elif "." in s:
-            parts = s.split(".")
-            if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit()):
-                s = s.replace(".", "")
-        elif "," in s:
-            s = s.replace(",", ".")
-
+        s = _parse_numeric_string(val)
         n = int(round(float(s)))
         return f"{n:,}".replace(",", ".")
     except (ValueError, TypeError):
-        return str(val)
+        return "0"
 
 
 def format_persen(val):
-    if val is None or pd.isna(val) or str(val).strip() == "":
+    if _is_empty_or_excel_error(val):
         return "0,00"
     try:
-        s = str(val).strip().replace("%", "")
-        import re
-        s = re.sub(r"(?i)rp\.?\s*", "", s)
+        s = _parse_numeric_string(val)
         f = float(s)
         formatted = f"{f:.2f}".replace(".", ",")
         return formatted
     except (ValueError, TypeError):
-        return str(val)
+        return "0,00"
+
+
+def format_int_or_zero(val):
+    if _is_empty_or_excel_error(val):
+        return "0"
+    try:
+        s = _parse_numeric_string(val)
+        n = int(round(float(s)))
+        return str(n)
+    except (ValueError, TypeError):
+        return "0"
 
 
 def release_file_lock_if_needed(file_path):
@@ -257,7 +280,7 @@ def excel_sheet_disiplin_ke_csv(file_excel, output_folder):
 
     from openpyxl import load_workbook
 
-    # 1. Simpan nilai ter-evaluasi (cached value) sebelum file dibuka dalam mode rumus
+    # 1. Simpan cached value yang sudah ada (jika ada) sebagai cadangan bila Excel COM tidak tersedia
     cached_values = {}
     try:
         wb_data = load_workbook(file_excel, data_only=True)
@@ -272,44 +295,42 @@ def excel_sheet_disiplin_ke_csv(file_excel, output_folder):
     except Exception:
         pass
 
-    # 2. Buka workbook untuk rekalkulasi disiplin
+    # 2. Buka workbook mode formula untuk update kolom TTE tanpa menimpa rumus Excel lainnya
     wb = load_workbook(file_excel, data_only=False)
     sheet_name = "DISIPLIN" if "DISIPLIN" in wb.sheetnames else wb.sheetnames[0]
     ws = wb[sheet_name]
 
-    recalculate_disiplin_sheet(ws)
-
-    # 3. Kembalikan nilai ter-evaluasi untuk sel berbasis rumus agar tidak hilang saat di-save
-    for (r, c), val_c in cached_values.items():
-        if r <= ws.max_row and c <= ws.max_column:
-            curr_val = ws.cell(r, c).value
-            if curr_val is None or str(curr_val).startswith("="):
-                ws.cell(r, c).value = val_c
-
-    # 4. Evaluasi kolom TTE secara presisi per baris berdasarkan Atasan / Penandatangan TTE
-    tte_col = None
-    nip_p_col = None
-    jab_p_col = None
+    col_map = {}
     for c in range(1, ws.max_column + 1):
         h = str(ws.cell(1, c).value or "").strip().lower()
-        if h == "tte":
-            tte_col = c
-        elif h == "nip pimpinan":
-            nip_p_col = c
-        elif h == "jabatan pimpinan":
-            jab_p_col = c
+        if h:
+            col_map[h] = c
 
+    def _cell_or_cached(r, col_name):
+        c = col_map.get(col_name)
+        if not c:
+            return None
+        v = ws.cell(r, c).value
+        if (v is None or str(v).startswith("=")) and (r, c) in cached_values:
+            return cached_values[(r, c)]
+        return v
+
+    tte_col = col_map.get("tte")
     if tte_col:
         auth_nips = {"196902051989101002", "198204182006042012"}
         for r in range(2, ws.max_row + 1):
-            nip_p = str(ws.cell(r, nip_p_col).value or "").replace(" ", "").strip() if nip_p_col else ""
-            jab_p = str(ws.cell(r, jab_p_col).value or "").strip().upper() if jab_p_col else ""
+            has_emp = any(
+                not _is_empty_or_excel_error(_cell_or_cached(r, k))
+                for k in ("nama", "nama bersih", "nip")
+            )
+            if not has_emp:
+                continue
+
+            nip_p = str(_cell_or_cached(r, "nip pimpinan") or "").replace(" ", "").strip()
+            jab_p = str(_cell_or_cached(r, "jabatan pimpinan") or "").strip().upper()
 
             is_auth = (nip_p in auth_nips) or (("KEPALA DINAS" in jab_p or "SEKRETARIS" in jab_p) and "SEKRETARIS DAERAH" not in jab_p)
-            if is_auth:
-                ws.cell(r, tte_col).value = "${ttd_pengirim}"
-            else:
-                ws.cell(r, tte_col).value = ""
+            ws.cell(r, tte_col).value = "${ttd_pengirim}" if is_auth else ""
 
     set_precision_as_displayed(wb)
     try:
@@ -323,10 +344,47 @@ def excel_sheet_disiplin_ke_csv(file_excel, output_folder):
     finally:
         wb.close()
 
-    # Baca sheet "DISIPLIN" dari excel dan ekspor ke CSV
-    df = pd.read_excel(file_excel, sheet_name=sheet_name)
+    # 3. Evaluasi ulang seluruh rumus di workbook menggunakan Excel COM agar cached value lengkap & akurat
+    #    tanpa menghapus rumus asli di file_excel.
+    com_ok = recalculate_excel_via_com(file_excel)
 
-    # Format kolom nominal rupiah dengan pemisah titik ribuan (misal 4.949.000)
+    if com_ok:
+        df = pd.read_excel(file_excel, sheet_name=sheet_name, dtype=object)
+    else:
+        # Fallback jika Microsoft Excel COM tidak tersedia (mis. macOS):
+        # hitung di salinan sementara agar rumus asli di file_excel tetap utuh.
+        wb_fb = load_workbook(file_excel, data_only=False)
+        ws_fb = wb_fb[sheet_name]
+        recalculate_disiplin_sheet(ws_fb, cached_values=cached_values)
+        for (r, c), val_c in cached_values.items():
+            if r <= ws_fb.max_row and c <= ws_fb.max_column:
+                curr_val = ws_fb.cell(r, c).value
+                if curr_val is None or str(curr_val).startswith("="):
+                    ws_fb.cell(r, c).value = val_c
+
+        tmp_fd, tmp_xlsx = tempfile.mkstemp(suffix=".xlsx")
+        os.close(tmp_fd)
+        try:
+            wb_fb.save(tmp_xlsx)
+            wb_fb.close()
+            df = pd.read_excel(tmp_xlsx, sheet_name=sheet_name, dtype=object)
+        finally:
+            if os.path.exists(tmp_xlsx):
+                try:
+                    os.remove(tmp_xlsx)
+                except OSError:
+                    pass
+
+    # Buang baris kosong di akhir sheet (baris tanpa NAMA, NAMA BERSIH, maupun NIP)
+    id_cols = [c for c in ["NAMA", "NAMA BERSIH", "NIP"] if c in df.columns]
+    if id_cols:
+        mask_valid = df[id_cols].apply(
+            lambda row: any(not _is_empty_or_excel_error(v) for v in row),
+            axis=1
+        )
+        df = df[mask_valid].copy()
+
+    # Format kolom nominal rupiah dengan pemisah titik ribuan (kosong/error -> "0")
     currency_cols = [
         "TPP Asli", "jumlah TP", "Tambahan 20%", "TPP Kotor",
         "PPh21", "BPJS", "jumlah bersih", "zakat", "TPP bersih",
@@ -336,7 +394,7 @@ def excel_sheet_disiplin_ke_csv(file_excel, output_folder):
         if col in df.columns:
             df[col] = df[col].apply(format_rupiah)
 
-    # Format persentase dengan 2 desimal koma (misal 60,00%, 40,00%, 2,00%, 98,00%)
+    # Format persentase dengan 2 desimal koma (kosong/error -> "0,00")
     pct_cols = [
         "Skor Kinerja (%)", "Skor Kehadiran (%)", "TMK Persen",
         "Persentase Total", "Skor Total (%)", "Persentase Kinerja",
@@ -347,8 +405,35 @@ def excel_sheet_disiplin_ke_csv(file_excel, output_folder):
         if col in df.columns:
             df[col] = df[col].apply(format_persen)
 
-    if "tte" in df.columns:
-        df["tte"] = df["tte"].fillna("")
+    # Format kolom bilangan bulat / hitungan (hilangkan ".0", kosong/error -> "0")
+    int_cols = [
+        "NO", "KELAS JABATAN", "Nilai Jabatan",
+        "TMK", "TMA", "TMA Lain",
+        "< 15 menit", "< 30 menit", "< 60 menit", "> 60 menit",
+        "Total HK", "Hadir HK", "bpjs baru"
+    ]
+    for col in int_cols:
+        if col in df.columns:
+            df[col] = df[col].apply(format_int_or_zero)
+
+    # Pastikan kolom teks/lainnya tidak menghasilkan "nan" saat Mail Merge
+    text_cols = [
+        "Bulan", "NAMA", "NAMA BERSIH", "NIP", "PANGKAT", "GOLONGAN",
+        "JABATAN", "BIDANG", "NAMA PIMPINAN", "JABATAN PIMPINAN",
+        "NIP PIMPINAN", "Predikat Kinerja", "tte"
+    ]
+    for col in text_cols:
+        if col in df.columns:
+            df[col] = df[col].apply(lambda v: "" if _is_empty_or_excel_error(v) else str(v).strip())
+
+    # Kolom sisa (mis. kolom tanpa header / Unnamed) dibersihkan dari NaN dan ".0"
+    handled_cols = set(currency_cols + pct_cols + int_cols + text_cols)
+    for col in df.columns:
+        if col not in handled_cols:
+            df[col] = df[col].apply(
+                lambda v: "" if _is_empty_or_excel_error(v)
+                else (str(int(v)) if isinstance(v, float) and v.is_integer() else str(v))
+            )
 
     try:
         df.to_csv(output_csv, sep=';', encoding='utf-8', index=False)

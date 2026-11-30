@@ -103,6 +103,9 @@ def split_pdf_jabatan(dir_output, csv_file, bulan, tahun, log, pdf_gabungan_path
             return
 
     df["NAMA"] = df["NAMA"].fillna("").str.strip()
+    if "NAMA BERSIH" in df.columns:
+        df["NAMA BERSIH"] = df["NAMA BERSIH"].fillna("").str.strip()
+        df.loc[df["NAMA"] == "", "NAMA"] = df["NAMA BERSIH"]
     df[col_jp] = df[col_jp].fillna("").str.strip()
     if "JABATAN" in df.columns:
         df["JABATAN"] = df["JABATAN"].fillna("").str.strip()

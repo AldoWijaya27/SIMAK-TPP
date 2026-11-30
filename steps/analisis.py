@@ -8,7 +8,7 @@ from openpyxl import load_workbook
 from openpyxl.styles import PatternFill, Border, Side
 
 from steps.work_calendar import WorkCalendar, parse_tanggal_indonesia
-from utils import set_precision_as_displayed
+from utils import set_precision_as_displayed, recalculate_excel_via_com
 
 
 # =========================================================
@@ -245,14 +245,24 @@ def analisis_kehadiran(dir_rekap, template_excel, output_excel, log, json_kalend
         bottom=Side(border_style="thin", color="000000"),
     )
 
+    col_nama_bersih = kolom.get("NAMA BERSIH")
+    hasil_rekap_lower = {k.lower(): v for k, v in hasil_rekap.items()}
+
     for row in range(2, ws.max_row+1):
-        nama = ws.cell(row=row, column=map_col["Nama"]).value
-        if not nama:
+        nama_val = ws.cell(row=row, column=map_col["Nama"]).value if map_col["Nama"] else None
+        nama_bersih_val = ws.cell(row=row, column=col_nama_bersih).value if col_nama_bersih else None
+
+        kandidat = [str(x).strip() for x in (nama_val, nama_bersih_val) if x and str(x).strip()]
+        if not kandidat:
             continue
 
-        nama = nama.strip()
-        if nama in hasil_rekap:
-            data = hasil_rekap[nama]
+        data = None
+        for k in kandidat:
+            data = hasil_rekap.get(k) or hasil_rekap_lower.get(k.lower())
+            if data is not None:
+                break
+
+        if data is not None:
 
             for k in ["<15", "<30", "<60", ">60", "TMK"]:
                 ws.cell(row, map_col[k]).value = data[k]
@@ -269,5 +279,6 @@ def analisis_kehadiran(dir_rekap, template_excel, output_excel, log, json_kalend
     set_precision_as_displayed(wb)
     wb.save(output_excel)
     wb.close()
+    recalculate_excel_via_com(output_excel)
 
     log("Analisis selesai")

@@ -229,3 +229,56 @@ def set_precision_as_displayed(wb):
         pass
 
 
+def recalculate_excel_via_com(file_path):
+    """
+    Menghitung ulang seluruh rumus Excel pada workbook menggunakan Microsoft Excel COM (Windows)
+    dan menyimpannya kembali agar cached value (<v>) selalu terisi tanpa menimpa rumus asli.
+    Mengembalikan True jika berhasil, False jika Excel COM tidak tersedia atau gagal.
+    """
+    import sys
+    if sys.platform != "win32" or not file_path or not os.path.exists(file_path):
+        return False
+
+    try:
+        import pythoncom
+        import win32com.client as win32
+    except ImportError:
+        return False
+
+    abs_path = os.path.abspath(file_path)
+    pythoncom.CoInitialize()
+    excel = None
+    wb = None
+    try:
+        excel = win32.DispatchEx("Excel.Application")
+        excel.Visible = False
+        excel.DisplayAlerts = False
+        try:
+            excel.AskToUpdateLinks = False
+        except Exception:
+            pass
+
+        wb = excel.Workbooks.Open(abs_path, UpdateLinks=0, ReadOnly=False)
+        try:
+            excel.CalculateFullRebuild()
+        except Exception:
+            excel.CalculateFull()
+        wb.Save()
+        return True
+    except Exception:
+        return False
+    finally:
+        if wb is not None:
+            try:
+                wb.Close(False)
+            except Exception:
+                pass
+        if excel is not None:
+            try:
+                excel.Quit()
+            except Exception:
+                pass
+        pythoncom.CoUninitialize()
+
+
+

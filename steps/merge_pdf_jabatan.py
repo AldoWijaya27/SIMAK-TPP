@@ -110,8 +110,11 @@ def merge_pdf_by_jabatan(dir_output, csv_file, bulan, tahun, log, dir_skp=None):
         log(f"❌ Kolom '{col_jp}' tidak ditemukan di CSV.")
         return
 
-    # Bersihkan NaN
+    # Bersihkan NaN dan fallback ke NAMA BERSIH jika NAMA kosong
     df["NAMA"] = df["NAMA"].fillna("").str.strip()
+    if "NAMA BERSIH" in df.columns:
+        df["NAMA BERSIH"] = df["NAMA BERSIH"].fillna("").str.strip()
+        df.loc[df["NAMA"] == "", "NAMA"] = df["NAMA BERSIH"]
     df[col_jp] = df[col_jp].fillna("").str.strip()
     if "JABATAN" in df.columns:
         df["JABATAN"] = df["JABATAN"].fillna("").str.strip()

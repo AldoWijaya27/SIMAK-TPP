@@ -93,7 +93,7 @@ def _run_windows_mail_merge(DIR_REKAP, DIR_OUTPUT, TEMP_DIR, csv_file, template_
             Format=0,
         )
 
-        df = pd.read_csv(csv_file, sep=";", encoding="utf-8")
+        df = pd.read_csv(csv_file, sep=";", encoding="utf-8", dtype=str).fillna("")
         df.columns = df.columns.str.strip().str.upper()
         total_records = len(df)
 
@@ -111,8 +111,9 @@ def _run_windows_mail_merge(DIR_REKAP, DIR_OUTPUT, TEMP_DIR, csv_file, template_
 
             row = df.iloc[idx]
 
-            nama = sanitize_filename(str(row["NAMA"]))
-            bidang = str(row["BIDANG"])
+            nama_raw = str(row.get("NAMA", "")).strip() or str(row.get("NAMA BERSIH", "")).strip() or f"Pegawai_{idx + 1}"
+            nama = sanitize_filename(nama_raw)
+            bidang = str(row.get("BIDANG", "")).strip()
 
             # Estimasi waktu tersisa
             elapsed = time.time() - t_start
@@ -312,8 +313,9 @@ def _run_macos_mail_merge(DIR_REKAP, DIR_OUTPUT, TEMP_DIR, csv_file, template_wo
 
         row_dict = mapped_dict
 
-        nama = sanitize_filename(str(row_dict.get("NAMA", f"Pegawai_{idx+1}")))
-        bidang = str(row_dict.get("BIDANG", "Umum"))
+        nama_raw = str(row_dict.get("NAMA", "")).strip() or str(row_dict.get("NAMA BERSIH", "")).strip() or f"Pegawai_{idx + 1}"
+        nama = sanitize_filename(nama_raw)
+        bidang = str(row_dict.get("BIDANG", "Umum")).strip() or "Umum"
 
         # Estimasi waktu tersisa
         elapsed = time.time() - t_start
