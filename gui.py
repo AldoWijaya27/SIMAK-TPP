@@ -351,6 +351,9 @@ class App:
         self.entry_kalender_json, self._frame_kalender_json = self._create_file_input(
             source_card, "Kalender Kerja Excel (opsional)", "xlsx", return_container=True
         )
+        self.entry_ekin_apel, self._frame_ekin_apel = self._create_file_input(
+            source_card, "File Ekin & Apel Excel (opsional)", "xlsx", return_container=True
+        )
         self.entry_pdf_gabungan, self._frame_pdf_gabungan = self._create_file_input(
             source_card, "File PDF Gabungan (TTD) *", "pdf", return_container=True
         )
@@ -1077,7 +1080,7 @@ class App:
     def _update_form_visibility(self):
         """Show/hide form fields berdasarkan grup step yang aktif:
         Grup A (Step 1-2): Data Pegawai, Worker Slider
-        Grup B (Step 3, 4, 5, 6): Data Pegawai, SKP Config, Template Excel, Kalender Kerja
+        Grup B (Step 3, 4, 5, 6): Data Pegawai, SKP Config, Template Excel, Kalender Kerja, File Ekin & Apel
         Grup C (Step 7): PDF Gabungan
         Folder Hasil & Periode selalu tampil.
         """
@@ -1104,6 +1107,7 @@ class App:
             (self._frame_data_pegawai,   ["A", "B", "ALL"]),
             (self._frame_template_excel, ["B", "ALL"]),
             (self._frame_kalender_json,  ["B", "ALL"]),
+            (self._frame_ekin_apel,      ["B", "ALL"]),
             (self._frame_pdf_gabungan,   ["C", "ALL"]),
         ]
 
@@ -1196,6 +1200,7 @@ class App:
             ekin_apel = None
             excel_pegawai = self.entry_data_pegawai.get()
             json_kalender = self.entry_kalender_json.get()
+            file_ekin_apel_manual = self.entry_ekin_apel.get().strip()
 
             bulan = self.entry_bulan.get().zfill(2)
             tahun = int(self.entry_tahun.get())
@@ -1304,6 +1309,9 @@ class App:
                 if not excel or not os.path.exists(excel):
                     show_err("Template Excel belum dipilih atau file tidak ditemukan.")
                     return
+                if file_ekin_apel_manual and not os.path.exists(file_ekin_apel_manual):
+                    show_err(f"File Ekin & Apel manual tidak ditemukan:\n{file_ekin_apel_manual}")
+                    return
                 self.log("── [4/7] Analisis Kehadiran ──")
                 analisis_kehadiran(DIR_REKAP_DITANDATANGANI, excel, output_excel, self.log, json_kalender)
 
@@ -1315,9 +1323,20 @@ class App:
                 self.log("  🔗 Menggabungkan Data Ekin & Apel (otomatis)...")
 
                 from utils import sanitize_filename, set_precision_as_displayed
-                path_ekin_terisi = os.path.join(DIR_REKAP_DITANDATANGANI, sanitize_filename(f"Ekin_Apel_Terisi_{bulan}_{tahun}.xlsx"))
+                if file_ekin_apel_manual:
+                    if not os.path.exists(file_ekin_apel_manual):
+                        show_err(f"File Ekin & Apel manual tidak ditemukan:\n{file_ekin_apel_manual}")
+                        return
+                    path_ekin_terisi = os.path.abspath(file_ekin_apel_manual)
+                    self.log(f"  📄 Menggunakan file Ekin & Apel manual: {path_ekin_terisi}")
+                else:
+                    path_ekin_terisi = os.path.join(DIR_REKAP_DITANDATANGANI, sanitize_filename(f"Ekin_Apel_Terisi_{bulan}_{tahun}.xlsx"))
+                    if os.path.exists(path_ekin_terisi):
+                        self.log(f"  📄 Menggunakan file Ekin & Apel otomatis: {path_ekin_terisi}")
+                    elif excel_pegawai and os.path.exists(excel_pegawai):
+                        self.log(f"  ℹ File {os.path.basename(path_ekin_terisi)} tidak ditemukan, membuat template default (TMA=0)...")
 
-                if not os.path.exists(path_ekin_terisi) and excel_pegawai and os.path.exists(excel_pegawai):
+                if not file_ekin_apel_manual and not os.path.exists(path_ekin_terisi) and excel_pegawai and os.path.exists(excel_pegawai):
                     try:
                         from steps.rekap_apel import _baca_data_pegawai
                         pegawai_list, _ = _baca_data_pegawai(excel_pegawai, self.log)
