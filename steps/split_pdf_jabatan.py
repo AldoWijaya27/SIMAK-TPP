@@ -2,7 +2,12 @@ import os
 import fitz  # PyMuPDF
 import pandas as pd
 from utils import sanitize_filename, is_skp_already_included, is_skp_closing_page, is_rekap_closing_page
-from steps.merge_pdf_jabatan import KELOMPOK_PIMPINAN, _find_pdf_for_pegawai, _find_skp_for_pegawai
+from steps.merge_pdf_jabatan import (
+    KELOMPOK_PIMPINAN,
+    _find_pdf_for_pegawai,
+    _find_skp_for_pegawai,
+    match_jabatan_pimpinan,
+)
 
 
 def _detect_kelompok(pdf_filename):
@@ -132,7 +137,7 @@ def split_pdf_jabatan(dir_output, csv_file, bulan, tahun, log, pdf_gabungan_path
             raise SystemExit()
 
         # Filter pegawai berdasarkan JABATAN PIMPINAN (sama seperti saat merge)
-        pegawai_cocok = df[df[col_jp].str.upper() == nilai_jp.upper()].copy()
+        pegawai_cocok = df[df[col_jp].apply(lambda v, t=nilai_jp: match_jabatan_pimpinan(v, t))].copy()
 
         if pegawai_cocok.empty:
             continue

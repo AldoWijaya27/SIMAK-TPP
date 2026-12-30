@@ -8,12 +8,31 @@ from utils import merge_pdf, sanitize_filename, find_skp_pdf, is_skp_already_inc
 # ============================================================
 # DEFINISI KELOMPOK BERDASARKAN JABATAN PIMPINAN
 # Setiap entry: (nama_kelompok, nilai_jabatan_pimpinan, nama_file_output)
-# Pencocokan: case-insensitive exact match pada kolom JABATAN PIMPINAN.
+# Pencocokan: normalisasi spasi & case-insensitive substring match via match_jabatan_pimpinan().
+# Mencakup variasi definitif / Plt. / Plh. KEPALA DINAS dan mengecualikan SEKRETARIS DAERAH.
 # ============================================================
 KELOMPOK_PIMPINAN = [
-    ("Kepala Dinas", "Plt. KEPALA DINAS KEHUTANAN", "Merge_Pejabat_KaDis"),
-    ("Sekretaris",   "SEKRETARIS",                   "Merge_Pejabat_Sekretaris"),
+    ("Kepala Dinas", "KEPALA DINAS", "Merge_Pejabat_KaDis"),
+    ("Sekretaris",   "SEKRETARIS",   "Merge_Pejabat_Sekretaris"),
 ]
+
+
+def match_jabatan_pimpinan(jabatan_pimpinan, target_jp):
+    """
+    Cocokkan nilai kolom JABATAN PIMPINAN terhadap target kelompok.
+    - 'KEPALA DINAS': cocok dengan semua variasi (definitif, Plt., Plh., dll).
+    - 'SEKRETARIS': cocok dengan SEKRETARIS kecuali SEKRETARIS DAERAH.
+    - Lainnya: exact match setelah normalisasi spasi dan huruf besar.
+    """
+    jp_norm = " ".join(str(jabatan_pimpinan or "").upper().split())
+    target_norm = " ".join(str(target_jp or "").upper().split())
+    if not jp_norm or not target_norm:
+        return False
+    if "KEPALA DINAS" in target_norm:
+        return "KEPALA DINAS" in jp_norm
+    if "SEKRETARIS" in target_norm and "SEKRETARIS DAERAH" not in target_norm:
+        return "SEKRETARIS" in jp_norm and "SEKRETARIS DAERAH" not in jp_norm
+    return jp_norm == target_norm
 
 # # Legacy constants — dipertahankan agar split_pdf_jabatan.py tidak error import
 # KELOMPOK_JABATAN = [
@@ -66,9 +85,9 @@ def merge_pdf_by_jabatan(dir_output, csv_file, bulan, tahun, log, dir_skp=None):
 
     Output:
       - Merge_Pejabat_KaDis_{bulan}_{tahun}.pdf
-        → pegawai yang pimpinannya Plt. KEPALA DINAS KEHUTANAN
+        → pegawai yang pimpinannya Kepala Dinas (definitif / Plt. / Plh.)
       - Merge_Pejabat_Sekretaris_{bulan}_{tahun}.pdf
-        → pegawai yang pimpinannya SEKRETARIS
+        → pegawai yang pimpinannya SEKRETARIS (selain SEKRETARIS DAERAH)
     """
     log("── Memulai proses Merge PDF per Jabatan Pimpinan ──")
 
@@ -136,16 +155,18 @@ def merge_pdf_by_jabatan(dir_output, csv_file, bulan, tahun, log, dir_skp=None):
             log("Proses Merge PDF per Jabatan Pimpinan dibatalkan oleh pengguna.")
             raise SystemExit()
 
-        # Filter: case-insensitive exact match pada JABATAN PIMPINAN
-        pegawai_cocok = df[df[col_jp].str.upper() == nilai_jp.upper()].copy()
+        # Filter: normalisasi spasi & substring match pada JABATAN PIMPINAN
+        pegawai_cocok = df[df[col_jp].apply(lambda v, t=nilai_jp: match_jabatan_pimpinan(v, t))].copy()
 
         if pegawai_cocok.empty:
+            log(f"  ⚠ Tidak ada pegawai dengan pimpinan '{nama_kelompok}' (kata kunci: '{nilai_jp}'). Dilewati.")
             continue
 
         pegawai_cocok = pegawai_cocok.sort_values("NAMA")
 
         # Cek dan kumpulkan pegawai yang memiliki file PDF
         dokumen_ditemukan = []
+        pegawai_tanpa_pdf = []
         for _, row in pegawai_cocok.iterrows():
             if stop_event.is_set():
                 log("Proses Merge PDF per Jabatan Pimpinan dibatalkan oleh pengguna.")
@@ -162,12 +183,17 @@ def merge_pdf_by_jabatan(dir_output, csv_file, bulan, tahun, log, dir_skp=None):
             if pdf_path:
                 skp_path = _find_skp_for_pegawai(dir_skp, nama_safe) if dir_skp else None
                 dokumen_ditemukan.append((nama_raw, jabatan, pdf_path, skp_path))
+            else:
+                pegawai_tanpa_pdf.append(nama_raw)
 
-        # Jika tidak ada PDF yang ditemukan untuk kelompok ini, lewati tanpa spam log
+        # Jika tidak ada PDF yang ditemukan untuk kelompok ini, beri peringatan lalu lewati
         if not dokumen_ditemukan:
+            log(f"  ⚠ Pimpinan '{nama_kelompok}': {len(pegawai_cocok)} pegawai cocok di CSV, tetapi tidak ada file PDF yang ditemukan.")
             continue
 
         log(f"\n  📂 Pimpinan: {nama_kelompok} ({len(dokumen_ditemukan)} dokumen ditemukan):")
+        for nama_missing in pegawai_tanpa_pdf:
+            log(f"    ⚠ PDF tidak ditemukan untuk: {nama_missing}")
 
         semua_pdf = []
         for nama_raw, jabatan, pdf_path, skp_path in dokumen_ditemukan:
@@ -200,3 +226,5 @@ def merge_pdf_by_jabatan(dir_output, csv_file, bulan, tahun, log, dir_skp=None):
 
     if total_berhasil > 0:
         log(f"\n✅ Proses Merge PDF per Jabatan Pimpinan selesai. Total {total_berhasil} dokumen digabungkan.")
+    else:
+        log("\n⚠ Tidak ada dokumen PDF yang berhasil digabungkan.")
