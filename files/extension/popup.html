@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SIMAK-TPP Token Helper</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="title">SIMAK-TPP Helper</div>
+      <div class="subtitle">kinerja.bkn.go.id</div>
+    </div>
+
+    <div id="token-state" class="state state-empty">
+      Belum ada header tertangkap.<br>
+      <small>Login & buka halaman di kinerja.bkn.go.id terlebih dahulu.</small>
+    </div>
+
+    <div class="buttons">
+      <button id="btn-kadis" class="btn btn-primary" disabled>
+        SKP Kadis
+      </button>
+      <button id="btn-sekdis" class="btn btn-secondary" disabled>
+        SKP Sekdis
+      </button>
+    </div>
+
+    <div id="status-msg" class="status"></div>
+
+    <button id="btn-clear" class="btn-link" type="button">
+      Hapus header tersimpan
+    </button>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>

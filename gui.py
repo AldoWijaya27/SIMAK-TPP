@@ -608,6 +608,19 @@ class App:
         self.entry_skp_tgl_hari.grid(row=0, column=4)
         self.entry_skp_tgl_hari.insert(0, "01")
 
+        self.btn_download_ext = ctk.CTkButton(
+            self.frame_skp_config,
+            text="🧩  Download Ekstensi Browser",
+            height=30,
+            font=ctk.CTkFont(size=11, weight="bold"),
+            fg_color=COLORS["accent_green"],
+            hover_color=COLORS["accent_green_hover"],
+            text_color="#FFFFFF",
+            corner_radius=6,
+            command=self.download_extension
+        )
+        self.btn_download_ext.pack(fill="x", pady=(6, 0))
+
         # ══════════════════════════════════════════
         # LOG CONSOLE (Tabbed — VS Code style)
         # ══════════════════════════════════════════
@@ -1524,6 +1537,42 @@ class App:
                 elif "berjalan" in current or "Menghentikan" in current:
                     self._set_status("● Siap dijalankan", COLORS["status_ok"])
             self.root.after(100, _reset_status_if_needed)
+
+    def download_extension(self):
+        import zipfile
+        from config import FILES_DIR
+
+        ext_dir = os.path.join(FILES_DIR, "extension")
+        if not os.path.isdir(ext_dir):
+            messagebox.showerror("Error", "Folder ekstensi tidak ditemukan di:\n" + ext_dir)
+            return
+
+        save_path = filedialog.asksaveasfilename(
+            title="Simpan Ekstensi Browser SIMAK-TPP",
+            defaultextension=".zip",
+            initialfile="SIMAK-TPP-Extension.zip",
+            filetypes=[("ZIP Archive", "*.zip")]
+        )
+        if not save_path:
+            return
+
+        try:
+            with zipfile.ZipFile(save_path, "w", zipfile.ZIP_DEFLATED) as zf:
+                for root_dir, _, filenames in os.walk(ext_dir):
+                    for fname in filenames:
+                        full_path = os.path.join(root_dir, fname)
+                        arcname = os.path.relpath(full_path, ext_dir)
+                        zf.write(full_path, arcname)
+            messagebox.showinfo(
+                "Ekstensi Disimpan",
+                f"Ekstensi berhasil disimpan ke:\n{save_path}\n\n"
+                "Cara pasang:\n"
+                "1. Ekstrak file ZIP ke sebuah folder.\n"
+                "2. Buka chrome://extensions (atau edge://extensions) dan aktifkan Developer mode.\n"
+                "3. Klik 'Load unpacked' lalu pilih folder hasil ekstrak."
+            )
+        except Exception as e:
+            messagebox.showerror("Error", f"Gagal menyimpan ekstensi:\n{e}")
 
     def toggle_process(self):
         if getattr(self, 'is_running', False):

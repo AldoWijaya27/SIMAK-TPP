@@ -3,7 +3,7 @@ setlocal
 
 cd /d "%~dp0"
 
-echo [1/4] Memeriksa instalasi Nuitka...
+echo [1/3] Memeriksa instalasi Nuitka...
 python -m nuitka --version >nul 2>&1
 if errorlevel 1 (
     echo Nuitka belum terpasang. Install dengan: pip install -r requirements-build.txt
@@ -15,7 +15,7 @@ if exist "dist\SIMAK-TPP-nuitka" (
     rmdir /s /q "dist\SIMAK-TPP-nuitka"
 )
 
-echo [2/4] Kompilasi native dengan Nuitka (hardening bytecode, docstrings, asserts)...
+echo [2/3] Kompilasi native dengan Nuitka (hardening + mode hemat memori)...
 python -m nuitka ^
     --standalone ^
     --assume-yes-for-downloads ^
@@ -24,16 +24,15 @@ python -m nuitka ^
     --enable-plugin=tk-inter ^
     --python-flag=no_docstrings ^
     --python-flag=no_asserts ^
-    --lto=yes ^
+    --lto=no ^
+    --low-memory ^
+    --jobs=1 ^
     --include-package=services ^
     --include-package=steps ^
     --include-package=customtkinter ^
-    --include-package-data=customtkinter ^
     --include-package=tkinterdnd2 ^
-    --include-package-data=tkinterdnd2 ^
-    --include-package-data=certifi ^
     --include-data-dir="files=files" ^
-    --nofollow-import-to=pytest,unittest,IPython,jupyter,matplotlib,scipy,cv2,tensorflow ^
+    --nofollow-import-to=playwright,pytest,unittest,IPython,jupyter,matplotlib,scipy,cv2,tensorflow,PIL.ImageQt,pandas.plotting,pandas.core._numba,tkinter.test ^
     --output-dir="dist\SIMAK-TPP-nuitka" ^
     --output-filename="SIMAK-TPP.exe" ^
     --remove-output ^
@@ -44,27 +43,6 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/4] Menyiapkan folder files dan browser Playwright Chromium...
-if exist "dist\SIMAK-TPP-nuitka\main.dist\files" (
-    echo Folder files sudah terbundel.
-) else (
-    xcopy "files" "dist\SIMAK-TPP-nuitka\main.dist\files\" /e /i /y >nul
-)
-
-set "PW_SRC=%LOCALAPPDATA%\ms-playwright\chromium-1243"
-set "PW_DST=dist\SIMAK-TPP-nuitka\main.dist\playwright\driver\package\.local-browsers\chromium-1243"
-if exist "%PW_SRC%" (
-    if not exist "%PW_DST%" (
-        echo Menyalin Chromium dari cache lokal ke build...
-        xcopy "%PW_SRC%" "%PW_DST%\" /e /i /y >nul
-        echo Browser Chromium berhasil disertakan ke paket build.
-    ) else (
-        echo Browser Chromium sudah ada di folder build.
-    )
-) else (
-    echo Browser Chromium lokal tidak ditemukan, aplikasi akan menggunakan Chrome/Edge sistem.
-)
-
-echo [4/4] Selesai!
+echo [3/3] Selesai!
 echo Hasil build native Nuitka: "%cd%\dist\SIMAK-TPP-nuitka\main.dist"
 exit /b 0

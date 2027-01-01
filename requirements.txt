@@ -3,11 +3,9 @@ openpyxl
 pywin32
 PyMuPDF<2.0.0
 selenium
-webdriver-manager
 pdfplumber
 pyinstaller
 customtkinter
 tkinterdnd2
 Pillow
 requests
-playwright

@@ -12,10 +12,12 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
+        'playwright',
         'tensorflow', 'keras', 'tensorboard', 'tensorflow_estimator',
         'cv2', 'scipy', 'matplotlib', 'IPython', 'ipykernel', 'jupyter',
         'notebook', 'nbconvert', 'nbformat', 'pytest',
-        'unittest', 'test',
+        'unittest', 'test', 'tkinter.test',
+        'PIL.ImageQt', 'pandas.plotting', 'pandas.core._numba',
     ],
     noarchive=False,
 )

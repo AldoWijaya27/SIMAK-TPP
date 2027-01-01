@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "SIMAK-TPP Token Helper",
+  "version": "1.0.0",
+  "description": "Kirim header Authorization SKP Kadis & SKP Sekdis dari kinerja.bkn.go.id ke aplikasi SIMAK-TPP.",
+  "permissions": [
+    "webRequest",
+    "storage",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://kinerja.bkn.go.id/*",
+    "http://127.0.0.1:47831/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "SIMAK-TPP Token Helper"
+  }
+}

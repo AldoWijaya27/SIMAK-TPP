@@ -1,14 +1,18 @@
 import requests
+import json
 import time
 import os
 import sys
 import random
-import subprocess
+import threading
 import pandas as pd
 import concurrent.futures
-from playwright.sync_api import sync_playwright
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from steps.download import stop_event
+
+TOKEN_RECEIVER_HOST = "127.0.0.1"
+TOKEN_RECEIVER_PORT = 47831
 
 def interruptible_sleep(seconds):
     """Tidur dengan pengecekan stop_event secara berkala agar responsif terhadap pembatalan."""
@@ -242,148 +246,115 @@ def download_skp(skp_id, periode, output_filename, auth_token, label="", tanggal
         error_info['reason'] = "Gagal mengunduh file biner PDF"
     return False
 
-def setup_playwright_env():
-    """Memastikan path browser Playwright terkonfigurasi dengan benar di environment PyInstaller / Windows."""
-    if getattr(sys, "frozen", False):
-        if "PLAYWRIGHT_BROWSERS_PATH" not in os.environ:
-            local_appdata = os.environ.get("LOCALAPPDATA", "")
-            if local_appdata:
-                user_pw_dir = os.path.join(local_appdata, "ms-playwright")
-                if os.path.isdir(user_pw_dir):
-                    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = user_pw_dir
-
-def install_playwright_chromium(log=print):
-    """Mengunduh browser Chromium menggunakan CLI Playwright bawaan jika tidak ada browser lain yang tersedia."""
-    try:
-        from playwright._impl._driver import compute_driver_executable
-
-        node, cli = compute_driver_executable()
-        env = os.environ.copy()
-        local_appdata = os.environ.get("LOCALAPPDATA", "")
-        if local_appdata:
-            user_pw_dir = os.path.join(local_appdata, "ms-playwright")
-            env["PLAYWRIGHT_BROWSERS_PATH"] = user_pw_dir
-            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = user_pw_dir
-
-        log("  📥 Sedang mengunduh browser Chromium untuk Playwright (~150MB). Mohon tunggu...")
-        proc = subprocess.run([node, cli, "install", "chromium"], env=env, capture_output=True, text=True)
-        if proc.returncode == 0:
-            log("  ✅ Berhasil mengunduh browser Chromium.")
-            return True
-        else:
-            err_msg = proc.stderr.strip() or proc.stdout.strip()
-            log(f"  ❌ Gagal mengunduh Chromium: {err_msg}")
-            return False
-    except Exception as e:
-        log(f"  ❌ Error saat instalasi browser Chromium: {e}")
-        return False
-
-def launch_browser_context(p, user_data_dir, log=print):
+def tunggu_token_dari_ekstensi(log=print, timeout_seconds=300):
     """
-    Meluncurkan persistent browser context dengan prioritas:
-    1. Google Chrome (channel='chrome') - browser utama jika terpasang di sistem
-    2. Microsoft Edge (channel='msedge') - browser bawaan Windows 10 & 11
-    3. Chromium bawaan Playwright (channel=None)
-    4. Auto-download Chromium jika belum ada browser yang bisa dipakai
+    Menjalankan receiver HTTP lokal ringan di 127.0.0.1:47831 untuk menerima
+    header Authorization 'SKP Kadis' dan 'SKP Sekdis' dari ekstensi browser.
     """
-    setup_playwright_env()
-    channels = [
-        ("chrome", "Google Chrome"),
-        ("msedge", "Microsoft Edge"),
-        (None, "Chromium (Playwright)")
-    ]
+    tokens = {"kadis": None, "sekdis": None}
+    lock = threading.Lock()
+    received_all = threading.Event()
 
-    last_error = None
-    for channel, browser_name in channels:
-        try:
-            kwargs = {
-                "user_data_dir": user_data_dir,
-                "headless": False,
-                "viewport": {"width": 1280, "height": 720}
-            }
-            if channel:
-                kwargs["channel"] = channel
+    class _Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return  # senyapkan log HTTP internal
 
-            ctx = p.chromium.launch_persistent_context(**kwargs)
-            log(f"  Browser berhasil dibuka ({browser_name}).")
-            return ctx
-        except Exception as e:
-            last_error = e
-            continue
+        def _send_cors_headers(self):
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
+            self.send_header("Cache-Control", "no-store")
 
-    # Jika semua browser di atas tidak ditemukan, coba unduh Chromium otomatis
-    log("  ⚠ Browser Google Chrome & Microsoft Edge tidak dapat diluncurkan. Mencoba mengunduh Chromium...")
-    if install_playwright_chromium(log=log):
-        try:
-            ctx = p.chromium.launch_persistent_context(
-                user_data_dir=user_data_dir,
-                headless=False,
-                viewport={"width": 1280, "height": 720}
-            )
-            log("  Browser berhasil dibuka (Chromium terinstal).")
-            return ctx
-        except Exception as e:
-            last_error = e
+        def _send_json(self, code, obj):
+            body = json.dumps(obj).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self._send_cors_headers()
+            self.end_headers()
+            self.wfile.write(body)
 
-    log(f"❌ Gagal meluncurkan browser: {last_error}")
-    return None
+        def do_OPTIONS(self):
+            self.send_response(204)
+            self._send_cors_headers()
+            self.end_headers()
 
-def dapatkan_token_otomatis(label, log=print):
-    log(f"── Otentikasi Akun {label.upper()} ──")
-    log(f"  Membuka browser untuk {label}...")
-    log("  Jika belum login, silakan login di browser. Browser otomatis tertutup begitu token didapatkan.")
+        def do_GET(self):
+            if self.path == "/ping":
+                with lock:
+                    status = {k: bool(v) for k, v in tokens.items()}
+                self._send_json(200, {"ok": True, "app": "SIMAK-TPP", "received": status})
+            else:
+                self._send_json(404, {"ok": False, "error": "Not found"})
 
-    token = None
-    app_dir = get_app_dir()
-    user_data_dir = os.path.join(app_dir, f"profil_chrome_{label.lower()}")
+        def do_POST(self):
+            if self.path != "/token":
+                self._send_json(404, {"ok": False, "error": "Not found"})
+                return
 
-    # Fallback jika folder profil berada di root workspace / auto-download-ekin
-    if not os.path.exists(user_data_dir):
-        alt_path = os.path.join(os.path.dirname(app_dir), "auto-download-ekin", f"profil_chrome_{label.lower()}")
-        if os.path.exists(alt_path):
-            user_data_dir = alt_path
-
-    with sync_playwright() as p:
-        context = launch_browser_context(p, user_data_dir, log=log)
-        if not context:
-            return None
-
-        page = context.pages[0] if context.pages else context.new_page()
-
-        def cek_request(request):
-            nonlocal token
-            if "kinerja.bkn.go.id/api/" in request.url:
-                auth = request.headers.get("authorization", "")
-                if auth.startswith("Bearer ") and not token:
-                    token = auth
-                    log(f"  [+] Token {label} berhasil ditangkap secara otomatis!")
-
-        page.on("request", cek_request)
-
-        try:
-            page.goto("https://kinerja.bkn.go.id/")
-
-            waktu_tunggu = 0
-            while not token and waktu_tunggu < 300:
-                if stop_event.is_set():
-                    log(f"  ⚠ Otentikasi {label} dibatalkan pengguna.")
-                    break
-                page.wait_for_timeout(1000)
-                waktu_tunggu += 1
-
-            if not token and not stop_event.is_set():
-                log(f"  ❌ Gagal mendapatkan token untuk {label} dalam 5 menit.")
-
-        except Exception as e:
-            if not stop_event.is_set():
-                log(f"  ❌ Error saat membuka halaman login: {e}")
-        finally:
             try:
-                context.close()
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8")
+                data = json.loads(raw)
             except Exception:
-                pass
+                self._send_json(400, {"ok": False, "error": "Invalid JSON"})
+                return
 
-    return token
+            role = str(data.get("role", "")).strip().lower()
+            token = str(data.get("token", "")).strip()
+            if role not in ("kadis", "sekdis") or not token.startswith("Bearer "):
+                self._send_json(400, {"ok": False, "error": "Invalid role or token"})
+                return
+
+            with lock:
+                tokens[role] = token
+                label = "KADIS" if role == "kadis" else "SEKRETARIS"
+                log(f"  [+] Header {label} berhasil diterima dari ekstensi!")
+                if tokens["kadis"] and tokens["sekdis"]:
+                    received_all.set()
+
+            self._send_json(200, {"ok": True, "role": role})
+
+    try:
+        server = ThreadingHTTPServer((TOKEN_RECEIVER_HOST, TOKEN_RECEIVER_PORT), _Handler)
+    except OSError as e:
+        log(f"  ❌ Gagal membuka port lokal {TOKEN_RECEIVER_PORT}: {e}")
+        return None, None
+
+    server.daemon_threads = True
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    log("── Menunggu Header dari Ekstensi Browser ──")
+    log("  1. Buka kinerja.bkn.go.id di Chrome/Edge lalu login.")
+    log("  2. Buka ekstensi 'SIMAK-TPP Token Helper' dan klik tombol 'SKP Kadis'.")
+    log("  3. Ganti akun Sekretaris, lalu klik tombol 'SKP Sekdis'.")
+    log(f"  (Menunggu maksimal {timeout_seconds // 60} menit di http://{TOKEN_RECEIVER_HOST}:{TOKEN_RECEIVER_PORT})")
+
+    try:
+        elapsed = 0.0
+        step = 0.25
+        while not received_all.is_set() and elapsed < timeout_seconds:
+            if stop_event.is_set():
+                log("  ⚠ Pengambilan header dibatalkan pengguna.")
+                return None, None
+            time.sleep(step)
+            elapsed += step
+
+        if not received_all.is_set():
+            with lock:
+                if not tokens["kadis"]:
+                    log("  ❌ Header SKP Kadis belum diterima sebelum batas waktu.")
+                if not tokens["sekdis"]:
+                    log("  ❌ Header SKP Sekdis belum diterima sebelum batas waktu.")
+            return None, None
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    with lock:
+        return tokens["kadis"], tokens["sekdis"]
+
 
 def run_download_skp(excel_file, folder_output, log=print, periode_konstan=None, tanggal_pegawai=None):
     """
@@ -401,18 +372,11 @@ def run_download_skp(excel_file, folder_output, log=print, periode_konstan=None,
     if stop_event.is_set():
         return False
 
-    auth_token_kadis = dapatkan_token_otomatis("KADIS", log=log)
+    auth_token_kadis, auth_token_sekdis = tunggu_token_dari_ekstensi(log=log)
     if stop_event.is_set():
         return False
-    if not auth_token_kadis:
-        log("❌ Token Kadis tidak didapatkan. Pembatalan proses.")
-        return False
-
-    auth_token_sekdis = dapatkan_token_otomatis("SEKRETARIS", log=log)
-    if stop_event.is_set():
-        return False
-    if not auth_token_sekdis:
-        log("❌ Token Sekretaris tidak didapatkan. Pembatalan proses.")
+    if not auth_token_kadis or not auth_token_sekdis:
+        log("❌ Header SKP Kadis/Sekdis belum lengkap. Pembatalan proses.")
         return False
 
     os.makedirs(folder_output, exist_ok=True)
