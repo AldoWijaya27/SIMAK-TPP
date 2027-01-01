@@ -42,21 +42,22 @@ jobs:
       run: |
         python -m pip install --upgrade pip
         pip install -r requirements.txt
+        pip install -r requirements-build.txt
 
-    - name: Build Executable
+    - name: Build Native Executable with Nuitka
       run: |
-        pyinstaller SIMAK-TPP.spec
+        call build-release-nuitka.bat
       shell: cmd
 
     - name: Copy files folder to dist
       run: |
-        if (Test-Path "dist\SIMAK-TPP\files") { Remove-Item -Recurse -Force "dist\SIMAK-TPP\files" }
-        Copy-Item -Path "files" -Destination "dist\SIMAK-TPP\files" -Recurse
+        if (Test-Path "dist\SIMAK-TPP-nuitka\main.dist\files") { Remove-Item -Recurse -Force "dist\SIMAK-TPP-nuitka\main.dist\files" }
+        Copy-Item -Path "files" -Destination "dist\SIMAK-TPP-nuitka\main.dist\files" -Recurse
       shell: pwsh
 
     - name: Zip Build Output
       run: |
-        Compress-Archive -Path dist\SIMAK-TPP\* -DestinationPath SIMAK-TPP-Windows-${{ env.VERSION }}.zip
+        Compress-Archive -Path dist\SIMAK-TPP-nuitka\main.dist\* -DestinationPath SIMAK-TPP-Windows-${{ env.VERSION }}.zip
       shell: pwsh
 
     - name: Create New Release

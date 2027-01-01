@@ -62,3 +62,10 @@ Desktop.ini
 # (Pastikan baris ini juga sudah ada di bagian Python di atas)
 __pycache__/
 *.py[cod]
+
+# ==============================
+# 6. Nuitka Build Artifacts
+# ==============================
+*.dist/
+*.build/
+*.onefile-build/

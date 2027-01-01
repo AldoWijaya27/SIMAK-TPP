@@ -1,0 +1,4 @@
+nuitka>=2.5
+ordered-set
+zstandard
+
